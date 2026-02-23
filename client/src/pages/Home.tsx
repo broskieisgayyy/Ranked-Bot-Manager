@@ -188,12 +188,14 @@ export default function Home() {
                   </div>
                   <h3 className="text-2xl font-bold">Premium Commands <span className="text-lg font-normal text-primary/80">(Paid)</span></h3>
                 </div>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                   <CmdCard cmd="/order" args="{text} {id} {customer}" desc="Creates a new order in the system." highlight />
                   <CmdCard cmd="/order-complete" args="{id}" desc="Marks a pending order as completed." highlight />
                   <CmdCard cmd="/pending-logs" args="{channel}" desc="Sets the channel for pending order notifications." highlight />
                   <CmdCard cmd="/completed-logs" args="{channel}" desc="Sets the channel for completed order notifications." highlight />
                   <CmdCard cmd="/announce" args="" desc="Opens a panel to create rich embed announcements." highlight />
+                  <CmdCard cmd="/censor" args="{word}" desc="Set punishments (Ban, Kick, Timeout, Delete) for censored words." highlight />
+                  <CmdCard cmd="/ghost" args="{amount} [role]" desc="Ghost pings a role (ping and delete) a specific amount of times." highlight />
                 </div>
               </motion.div>
 
@@ -205,9 +207,12 @@ export default function Home() {
                   </div>
                   <h3 className="text-2xl font-bold">Owner Commands <span className="text-lg font-normal text-yellow-500/80">(Admins Only)</span></h3>
                 </div>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                   <CmdCard cmd="/premium" args="{user} {time}" desc="Grants premium command access to a user for a duration." />
                   <CmdCard cmd="/remove" args="{user}" desc="Revokes a user's premium command access." />
+                  <CmdCard cmd="/auth" args="{user} [time]" desc="Grants a user owner access to the bot." />
+                  <CmdCard cmd="/dm" args="{user} {text} {amount}" desc="DMs a user a specific text a given number of times." />
+                  <CmdCard cmd="/dm-all" args="{text} {amount}" desc="DMs all members in the server a specific text multiple times." />
                 </div>
               </motion.div>
             </div>

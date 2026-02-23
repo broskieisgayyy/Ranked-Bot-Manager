@@ -1,4 +1,5 @@
 import { motion } from "framer-motion";
+import { Shield } from "lucide-react";
 
 export function Footer() {
   return (
@@ -28,6 +29,10 @@ export function Footer() {
         <div className="w-24 h-1 rounded-full bg-gradient-to-r from-transparent via-primary/50 to-transparent my-4" />
 
         <div className="text-center text-sm text-muted-foreground flex flex-col items-center gap-2">
+          <p className="flex items-center gap-2 px-3 py-1 rounded-full bg-white/5 border border-white/10 text-xs">
+            <Shield className="w-3 h-3 text-primary" />
+            Bot Token securely managed via Secrets
+          </p>
           <p className="flex items-center gap-1">
             Built with <span className="text-red-500">❤️</span> for Discord Communities
           </p>
