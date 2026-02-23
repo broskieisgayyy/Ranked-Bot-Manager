@@ -46,16 +46,16 @@ export default function Home() {
               className="text-5xl md:text-7xl lg:text-8xl font-display font-extrabold tracking-tight mb-6"
             >
               The Ultimate <br/>
-              <span className="text-transparent bg-clip-text bg-gradient-to-r from-primary to-blue-400 text-glow">Discord Bot</span> 🚀
+              <span className="text-transparent bg-clip-text bg-gradient-to-r from-primary via-purple-400 to-blue-400 text-glow animate-gradient-x">Discord Bot</span> 🚀✨
             </motion.h1>
             
             <motion.p 
               initial={{ opacity: 0, y: 20 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ delay: 0.2, duration: 0.5 }}
-              className="mt-4 max-w-2xl mx-auto text-xl text-muted-foreground mb-10"
+              className="mt-4 max-w-2xl mx-auto text-xl text-muted-foreground mb-10 leading-relaxed"
             >
-              Manage orders, moderate your community, and assign powerful ranks with Pro Core. Clean, professional, and built for scale. ✨
+              Manage orders 📦, moderate your community 🛡️, and assign powerful ranks 👑 with Pro Core. Clean, professional, and built for scale. 💎🔥
             </motion.p>
             
             <motion.div 
@@ -104,11 +104,11 @@ export default function Home() {
                   <Star className="text-gray-400 w-7 h-7" />
                 </div>
                 <h3 className="text-2xl font-bold mb-2">Basic 🥉</h3>
-                <p className="text-muted-foreground mb-6">Normal free user tier with access to essential moderation and utility commands.</p>
+                <p className="text-muted-foreground mb-6">Normal free user tier with access to essential moderation and utility commands. 🛠️</p>
                 <ul className="space-y-3">
-                  <li className="flex items-center gap-2 text-sm"><CheckCircle2 className="w-4 h-4 text-green-500" /> Moderation (Kick/Ban/Warn)</li>
-                  <li className="flex items-center gap-2 text-sm"><CheckCircle2 className="w-4 h-4 text-green-500" /> Channel Management</li>
-                  <li className="flex items-center gap-2 text-sm"><CheckCircle2 className="w-4 h-4 text-green-500" /> Utility Commands</li>
+                  <li className="flex items-center gap-2 text-sm"><CheckCircle2 className="w-4 h-4 text-green-500" /> Moderation (Kick/Ban/Warn) ⚖️</li>
+                  <li className="flex items-center gap-2 text-sm"><CheckCircle2 className="w-4 h-4 text-green-500" /> Channel Management 📂</li>
+                  <li className="flex items-center gap-2 text-sm"><CheckCircle2 className="w-4 h-4 text-green-500" /> Utility Commands ⚙️</li>
                 </ul>
               </motion.div>
 
@@ -119,12 +119,12 @@ export default function Home() {
                   <Zap className="text-primary w-7 h-7" />
                 </div>
                 <h3 className="text-2xl font-bold mb-2">Premium 💎</h3>
-                <p className="text-muted-foreground mb-6">Paid user tier granting access to advanced order creation and logging systems.</p>
+                <p className="text-muted-foreground mb-6">Paid user tier granting access to advanced order creation and logging systems. 🚀</p>
                 <ul className="space-y-3">
-                  <li className="flex items-center gap-2 text-sm"><CheckCircle2 className="w-4 h-4 text-primary" /> Everything in Basic</li>
-                  <li className="flex items-center gap-2 text-sm"><CheckCircle2 className="w-4 h-4 text-primary" /> Create & Complete Orders</li>
-                  <li className="flex items-center gap-2 text-sm"><CheckCircle2 className="w-4 h-4 text-primary" /> Automated Logging Channels</li>
-                  <li className="flex items-center gap-2 text-sm"><CheckCircle2 className="w-4 h-4 text-primary" /> Custom Announcements</li>
+                  <li className="flex items-center gap-2 text-sm"><CheckCircle2 className="w-4 h-4 text-primary" /> Everything in Basic ✅</li>
+                  <li className="flex items-center gap-2 text-sm"><CheckCircle2 className="w-4 h-4 text-primary" /> Create & Complete Orders 📦</li>
+                  <li className="flex items-center gap-2 text-sm"><CheckCircle2 className="w-4 h-4 text-primary" /> Automated Logging Channels 📋</li>
+                  <li className="flex items-center gap-2 text-sm"><CheckCircle2 className="w-4 h-4 text-primary" /> Custom Announcements 📢</li>
                 </ul>
               </motion.div>
 
@@ -135,11 +135,11 @@ export default function Home() {
                   <Shield className="text-yellow-500 w-7 h-7" />
                 </div>
                 <h3 className="text-2xl font-bold mb-2">Owner 👑</h3>
-                <p className="text-muted-foreground mb-6">Highest tier reserved for bot administrators and authorized personnel.</p>
+                <p className="text-muted-foreground mb-6">Highest tier reserved for bot administrators and authorized personnel. 🛡️</p>
                 <ul className="space-y-3 mb-6">
-                  <li className="flex items-center gap-2 text-sm"><CheckCircle2 className="w-4 h-4 text-yellow-500" /> Absolute Control</li>
-                  <li className="flex items-center gap-2 text-sm"><CheckCircle2 className="w-4 h-4 text-yellow-500" /> Grant Premium Access</li>
-                  <li className="flex items-center gap-2 text-sm"><CheckCircle2 className="w-4 h-4 text-yellow-500" /> Revoke Permissions</li>
+                  <li className="flex items-center gap-2 text-sm"><CheckCircle2 className="w-4 h-4 text-yellow-500" /> Absolute Control ⚡</li>
+                  <li className="flex items-center gap-2 text-sm"><CheckCircle2 className="w-4 h-4 text-yellow-500" /> Grant Premium Access 🔑</li>
+                  <li className="flex items-center gap-2 text-sm"><CheckCircle2 className="w-4 h-4 text-yellow-500" /> Revoke Permissions 🚫</li>
                 </ul>
                 <div className="pt-4 border-t border-white/10">
                   <p className="text-xs text-muted-foreground uppercase tracking-wider mb-2">Authorized Owners</p>
