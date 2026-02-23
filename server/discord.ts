@@ -1,4 +1,4 @@
-import { Client, GatewayIntentBits, Message, TextChannel } from "discord.js";
+import { Client, GatewayIntentBits, Message, TextChannel, REST, Routes, SlashCommandBuilder, ChatInputCommandInteraction } from "discord.js";
 import { storage } from "./storage";
 
 export class DiscordBot {
@@ -10,8 +10,6 @@ export class DiscordBot {
     this.client = new Client({
       intents: [
         GatewayIntentBits.Guilds,
-        GatewayIntentBits.GuildMessages,
-        GatewayIntentBits.MessageContent,
       ],
     });
 
@@ -19,36 +17,70 @@ export class DiscordBot {
   }
 
   private setupEventListeners() {
-    this.client.on("ready", () => {
+    this.client.on("ready", async () => {
       console.log(`[DiscordBot] Logged in as ${this.client.user?.tag}`);
+      await this.registerCommands();
     });
 
-    this.client.on("messageCreate", async (message: Message) => {
-      if (message.author.bot) return;
+    this.client.on("interactionCreate", async (interaction) => {
+      if (!interaction.isChatInputCommand()) return;
 
-      if (message.content.startsWith("!order ")) {
-        const orderText = message.content.slice("!order ".length).trim();
-        if (!orderText) {
-          await message.reply("Please provide order details. Example: `!order 1 month premium`.");
-          return;
-        }
-
-        try {
-          const orderId = `ORD-${Math.floor(Math.random() * 10000)}`;
-          const newOrder = await storage.createOrder({
-            orderId,
-            customer: `${message.author.username}#${message.author.discriminator}`,
-            text: orderText,
-            status: "pending",
-          });
-
-          await message.reply(`Order created successfully! ID: **${newOrder.orderId}**`);
-        } catch (error) {
-          console.error("[DiscordBot] Error creating order:", error);
-          await message.reply("There was an error creating your order. Please try again later.");
-        }
+      if (interaction.commandName === "order") {
+        await this.handleOrderCommand(interaction);
       }
     });
+  }
+
+  private async registerCommands() {
+    const commands = [
+      new SlashCommandBuilder()
+        .setName("order")
+        .setDescription("Create a new order")
+        .addStringOption(option =>
+          option.setName("details")
+            .setDescription("The details of your order")
+            .setRequired(true)
+        )
+        .toJSON(),
+    ];
+
+    const rest = new REST({ version: "10" }).setToken(this.token);
+
+    try {
+      console.log("[DiscordBot] Started refreshing application (/) commands.");
+      await rest.put(
+        Routes.applicationCommands(this.client.user!.id),
+        { body: commands },
+      );
+      console.log("[DiscordBot] Successfully reloaded application (/) commands.");
+    } catch (error) {
+      console.error("[DiscordBot] Error registering commands:", error);
+    }
+  }
+
+  private async handleOrderCommand(interaction: ChatInputCommandInteraction) {
+    const orderText = interaction.options.getString("details", true);
+
+    try {
+      const orderId = `ORD-${Math.floor(Math.random() * 10000)}`;
+      const newOrder = await storage.createOrder({
+        orderId,
+        customer: `${interaction.user.username}`,
+        text: orderText,
+        status: "pending",
+      });
+
+      await interaction.reply({
+        content: `Order created successfully! ID: **${newOrder.orderId}**`,
+        ephemeral: true
+      });
+    } catch (error) {
+      console.error("[DiscordBot] Error creating order:", error);
+      await interaction.reply({
+        content: "There was an error creating your order. Please try again later.",
+        ephemeral: true
+      });
+    }
   }
 
   public async start() {
@@ -60,8 +92,6 @@ export class DiscordBot {
   }
 
   public async notifyOrderStatusUpdate(orderId: string, status: string, customer: string) {
-    // This is a placeholder for sending a DM or a channel message when status changes
-    // In a real app, you'd find the user by their ID/tag and send a DM
     console.log(`[DiscordBot] Status for order ${orderId} updated to ${status} for ${customer}`);
   }
 }
