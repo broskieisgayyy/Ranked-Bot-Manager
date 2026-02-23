@@ -44,6 +44,12 @@ export async function registerRoutes(
       }
 
       const updated = await storage.updateOrderStatus(id, input);
+      
+      const bot = (app as any).discordBot;
+      if (bot) {
+        bot.notifyOrderStatusUpdate(updated.orderId, updated.status, updated.customer);
+      }
+
       res.json(updated);
     } catch (err) {
       if (err instanceof z.ZodError) {

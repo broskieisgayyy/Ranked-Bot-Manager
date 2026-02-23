@@ -2,9 +2,18 @@ import express, { type Request, Response, NextFunction } from "express";
 import { registerRoutes } from "./routes";
 import { serveStatic } from "./static";
 import { createServer } from "http";
+import { DiscordBot } from "./discord";
 
 const app = express();
 const httpServer = createServer(app);
+
+if (process.env.DISCORD_TOKEN) {
+  const bot = new DiscordBot(process.env.DISCORD_TOKEN);
+  bot.start();
+  (app as any).discordBot = bot;
+} else {
+  console.warn("DISCORD_TOKEN not found in environment variables. Bot will not start.");
+}
 
 declare module "http" {
   interface IncomingMessage {
