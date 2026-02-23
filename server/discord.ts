@@ -1,4 +1,4 @@
-import { Client, GatewayIntentBits, Message, TextChannel, REST, Routes, SlashCommandBuilder, ChatInputCommandInteraction } from "discord.js";
+import { Client, GatewayIntentBits, REST, Routes, SlashCommandBuilder, ChatInputCommandInteraction } from "discord.js";
 import { storage } from "./storage";
 
 export class DiscordBot {
@@ -27,6 +27,10 @@ export class DiscordBot {
 
       if (interaction.commandName === "order") {
         await this.handleOrderCommand(interaction);
+      } else if (interaction.commandName === "list") {
+        await this.handleListCommand(interaction);
+      } else if (interaction.commandName === "update") {
+        await this.handleUpdateCommand(interaction);
       }
     });
   }
@@ -37,9 +41,41 @@ export class DiscordBot {
         .setName("order")
         .setDescription("Create a new order")
         .addStringOption(option =>
-          option.setName("details")
-            .setDescription("The details of your order")
+          option.setName("text")
+            .setDescription("The order details")
             .setRequired(true)
+        )
+        .addStringOption(option =>
+          option.setName("id")
+            .setDescription("The ID of the order")
+            .setRequired(true)
+        )
+        .addStringOption(option =>
+          option.setName("customer")
+            .setDescription("The customer name")
+            .setRequired(true)
+        )
+        .toJSON(),
+      new SlashCommandBuilder()
+        .setName("list")
+        .setDescription("List all orders")
+        .toJSON(),
+      new SlashCommandBuilder()
+        .setName("update")
+        .setDescription("Update an order status")
+        .addIntegerOption(option =>
+          option.setName("db_id")
+            .setDescription("The database ID of the order")
+            .setRequired(true)
+        )
+        .addStringOption(option =>
+          option.setName("status")
+            .setDescription("The new status")
+            .setRequired(true)
+            .addChoices(
+              { name: "Pending", value: "pending" },
+              { name: "Completed", value: "completed" }
+            )
         )
         .toJSON(),
     ];
@@ -59,25 +95,60 @@ export class DiscordBot {
   }
 
   private async handleOrderCommand(interaction: ChatInputCommandInteraction) {
-    const orderText = interaction.options.getString("details", true);
+    const text = interaction.options.getString("text", true);
+    const orderId = interaction.options.getString("id", true);
+    const customer = interaction.options.getString("customer", true);
 
     try {
-      const orderId = `ORD-${Math.floor(Math.random() * 10000)}`;
       const newOrder = await storage.createOrder({
         orderId,
-        customer: `${interaction.user.username}`,
-        text: orderText,
+        customer,
+        text,
         status: "pending",
       });
 
       await interaction.reply({
-        content: `Order created successfully! ID: **${newOrder.orderId}**`,
+        content: `Order created successfully! Database ID: **${newOrder.id}**, Order ID: **${newOrder.orderId}**`,
         ephemeral: true
       });
     } catch (error) {
       console.error("[DiscordBot] Error creating order:", error);
       await interaction.reply({
         content: "There was an error creating your order. Please try again later.",
+        ephemeral: true
+      });
+    }
+  }
+
+  private async handleListCommand(interaction: ChatInputCommandInteraction) {
+    try {
+      const orders = await storage.getOrders();
+      if (orders.length === 0) {
+        return interaction.reply({ content: "No orders found.", ephemeral: true });
+      }
+
+      const list = orders.map(o => `[${o.id}] **${o.orderId}** - ${o.customer}: ${o.status}`).join("\n");
+      await interaction.reply({ content: `**Current Orders:**\n${list}`, ephemeral: true });
+    } catch (error) {
+      console.error("[DiscordBot] Error listing orders:", error);
+      await interaction.reply({ content: "Error fetching orders.", ephemeral: true });
+    }
+  }
+
+  private async handleUpdateCommand(interaction: ChatInputCommandInteraction) {
+    const dbId = interaction.options.getInteger("db_id", true);
+    const status = interaction.options.getString("status", true);
+
+    try {
+      const updated = await storage.updateOrderStatus(dbId, { status });
+      await interaction.reply({
+        content: `Order **${updated.orderId}** status updated to **${status}**`,
+        ephemeral: true
+      });
+    } catch (error) {
+      console.error("[DiscordBot] Error updating order:", error);
+      await interaction.reply({
+        content: "Error updating order. Make sure the ID is correct.",
         ephemeral: true
       });
     }
