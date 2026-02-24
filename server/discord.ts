@@ -100,6 +100,7 @@ export class DiscordBot {
           else if (commandName === "pending-logs") await this.handlePendingLogs(interaction);
           else if (commandName === "completed-logs") await this.handleCompletedLogs(interaction);
           else if (commandName === "censor") await this.handleCensor(interaction);
+          else if (commandName === "ghost") await this.handleGhostPing(interaction);
         } catch (error) {
           console.error(`[PremiumBot] Error handling ${commandName}:`, error);
         }
@@ -140,6 +141,13 @@ export class DiscordBot {
         .setDescription("Setup a censored word")
         .addStringOption(opt => opt.setName("word").setDescription("The word to censor").setRequired(true))
         .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
+        .toJSON(),
+      new SlashCommandBuilder()
+        .setName("ghost")
+        .setDescription("Ghost ping a role multiple times (Premium Only)")
+        .addIntegerOption(opt => opt.setName("amount").setDescription("Number of pings (Max 20)").setRequired(true).setMinValue(1).setMaxValue(20))
+        .addRoleOption(opt => opt.setName("role").setDescription("The role to ping (defaults to @everyone)"))
+        .setDefaultMemberPermissions(PermissionFlagsBits.MentionEveryone)
         .toJSON(),
     ];
 
@@ -258,6 +266,28 @@ export class DiscordBot {
     completed.forEach(o => embed.addFields({ name: `Order ${o.id}`, value: `**Customer:** ${o.customer}\n**Details:** ${o.text}` }));
     await channel.send({ embeds: [embed] });
     await interaction.editReply({ content: `✅ Logs sent to ${channel}!` });
+  }
+
+  private async handleGhostPing(interaction: ChatInputCommandInteraction) {
+    const amount = interaction.options.getInteger("amount", true);
+    const role = interaction.options.getRole("role") || interaction.guild?.roles.everyone;
+
+    if (!interaction.guild) return;
+
+    await interaction.deferReply({ ephemeral: true });
+    
+    await interaction.editReply({ 
+      embeds: [this.createBaseEmbed("🔄 Initializing...", `Preparing to ghost ping ${role} **${amount}** times.`, 0x2b2d31)] 
+    });
+
+    for (let i = 0; i < amount; i++) {
+      const msg = await (interaction.channel as TextChannel).send(`${role}`);
+      await msg.delete();
+      await new Promise(r => setTimeout(r, 300));
+    }
+
+    const embed = this.createBaseEmbed("👻 Ghost Ping Complete", `Successfully ghost pinged ${role} **${amount}** times.\n**Moderator:** ${interaction.user}`, 0x9B59B6);
+    await interaction.editReply({ embeds: [embed] });
   }
 
   public async start() {
