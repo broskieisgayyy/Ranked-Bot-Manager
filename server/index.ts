@@ -3,6 +3,7 @@ import { registerRoutes } from "./routes";
 import { serveStatic } from "./static";
 import { createServer } from "http";
 import { DiscordBot } from "./discord";
+import { ModerationBot } from "./moderation";
 
 const app = express();
 const httpServer = createServer(app);
@@ -11,6 +12,10 @@ if (process.env.DISCORD_TOKEN) {
   const bot = new DiscordBot(process.env.DISCORD_TOKEN);
   bot.start();
   (app as any).discordBot = bot;
+  
+  // Starting the Moderation Bot system
+  const modBot = new ModerationBot(process.env.DISCORD_TOKEN);
+  modBot.start();
 } else {
   console.warn("DISCORD_TOKEN not found in environment variables. Bot will not start.");
 }
