@@ -7,7 +7,11 @@ import {
   ChatInputCommandInteraction, 
   EmbedBuilder, 
   PermissionFlagsBits,
-  TextChannel
+  TextChannel,
+  ActionRowBuilder,
+  StringSelectMenuBuilder,
+  StringSelectMenuOptionBuilder,
+  ComponentType
 } from "discord.js";
 
 interface Order {
@@ -18,8 +22,15 @@ interface Order {
   timestamp: number;
 }
 
-// In-memory order storage
+interface CensoredWord {
+  word: string;
+  punishment: 'ban' | 'kick' | 'timeout' | 'delete';
+  duration?: number; // hours for timeout, days for ban (0 for perm)
+}
+
+// In-memory storage
 let orders: Order[] = [];
+let censoredWords: CensoredWord[] = [];
 
 export class DiscordBot {
   private client: Client;
@@ -28,7 +39,11 @@ export class DiscordBot {
   constructor(token: string) {
     this.token = token;
     this.client = new Client({
-      intents: [GatewayIntentBits.Guilds],
+      intents: [
+        GatewayIntentBits.Guilds,
+        GatewayIntentBits.GuildMessages,
+        GatewayIntentBits.MessageContent
+      ],
     });
 
     this.setupEventListeners();
@@ -40,20 +55,53 @@ export class DiscordBot {
       await this.registerCommands();
     });
 
+    this.client.on("messageCreate", async (message) => {
+      if (message.author.bot || !message.guild) return;
+      
+      const content = message.content.toLowerCase();
+      const match = censoredWords.find(cw => content.includes(cw.word.toLowerCase()));
+
+      if (match) {
+        try {
+          // Send professional embed log first
+          const logEmbed = this.createBaseEmbed("🚨 Censor Triggered", `**User:** ${message.author}\n**Word:** ||${match.word}||\n**Action:** ${match.punishment.toUpperCase()}`, 0xED4245);
+          
+          if (match.punishment === 'delete') {
+            await message.delete();
+            await message.channel.send({ content: `⚠️ ${message.author}, your message contained a censored word.` });
+          } else if (match.punishment === 'kick') {
+            if (message.member?.kickable) {
+              await message.member.kick("Censored word used");
+              await message.channel.send({ embeds: [logEmbed] });
+            }
+          } else if (match.punishment === 'ban') {
+            if (message.member?.bannable) {
+              await message.guild.members.ban(message.author, { reason: "Censored word used" });
+              await message.channel.send({ embeds: [logEmbed] });
+            }
+          } else if (match.punishment === 'timeout') {
+            if (message.member?.moderatable && match.duration) {
+              await message.member.timeout(match.duration * 60 * 60 * 1000, "Censored word used");
+              await message.channel.send({ embeds: [logEmbed] });
+            }
+          }
+        } catch (error) {
+          console.error("[Censor] Error applying punishment:", error);
+        }
+      }
+    });
+
     this.client.on("interactionCreate", async (interaction) => {
-      if (!interaction.isChatInputCommand()) return;
-
-      const { commandName } = interaction;
-
-      try {
-        if (commandName === "order") await this.handleOrder(interaction);
-        else if (commandName === "order-complete") await this.handleOrderComplete(interaction);
-        else if (commandName === "pending-logs") await this.handlePendingLogs(interaction);
-        else if (commandName === "completed-logs") await this.handleCompletedLogs(interaction);
-      } catch (error) {
-        console.error(`[PremiumBot] Error handling ${commandName}:`, error);
-        if (!interaction.replied && !interaction.deferred) {
-          await interaction.reply({ content: "⚠️ An error occurred while processing the order system.", ephemeral: true });
+      if (interaction.isChatInputCommand()) {
+        const { commandName } = interaction;
+        try {
+          if (commandName === "order") await this.handleOrder(interaction);
+          else if (commandName === "order-complete") await this.handleOrderComplete(interaction);
+          else if (commandName === "pending-logs") await this.handlePendingLogs(interaction);
+          else if (commandName === "completed-logs") await this.handleCompletedLogs(interaction);
+          else if (commandName === "censor") await this.handleCensor(interaction);
+        } catch (error) {
+          console.error(`[PremiumBot] Error handling ${commandName}:`, error);
         }
       }
     });
@@ -87,12 +135,18 @@ export class DiscordBot {
         .addChannelOption(opt => opt.setName("channel").setDescription("Target channel").setRequired(true))
         .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
         .toJSON(),
+      new SlashCommandBuilder()
+        .setName("censor")
+        .setDescription("Setup a censored word")
+        .addStringOption(opt => opt.setName("word").setDescription("The word to censor").setRequired(true))
+        .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
+        .toJSON(),
     ];
 
     const rest = new REST({ version: "10" }).setToken(this.token);
     try {
       await rest.put(Routes.applicationCommands(this.client.user!.id), { body: commands });
-      console.log("[PremiumBot] Order commands registered.");
+      console.log("[PremiumBot] Commands registered.");
     } catch (error) {
       console.error("[PremiumBot] Error registering commands:", error);
     }
@@ -107,12 +161,50 @@ export class DiscordBot {
       .setTimestamp();
   }
 
-  private async fakeAnimation(interaction: ChatInputCommandInteraction) {
-    await interaction.reply({ 
-      embeds: [this.createBaseEmbed("🔄 Processing...", "Updating order registry...", 0x2b2d31)],
+  private async handleCensor(interaction: ChatInputCommandInteraction) {
+    const word = interaction.options.getString("word", true);
+
+    const select = new StringSelectMenuBuilder()
+      .setCustomId('censor_punishment')
+      .setPlaceholder('Select a punishment')
+      .addOptions(
+        new StringSelectMenuOptionBuilder().setLabel('Ban').setValue('ban').setEmoji('🔨'),
+        new StringSelectMenuOptionBuilder().setLabel('Kick').setValue('kick').setEmoji('👢'),
+        new StringSelectMenuOptionBuilder().setLabel('Timeout (1h)').setValue('timeout_1').setEmoji('⏲️'),
+        new StringSelectMenuOptionBuilder().setLabel('Delete Message').setValue('delete').setEmoji('🗑️'),
+      );
+
+    const row = new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(select);
+
+    const response = await interaction.reply({
+      embeds: [this.createBaseEmbed("🛡️ Censor Setup", `Select the punishment for the word: **${word}**`)],
+      components: [row],
       ephemeral: true
     });
-    await new Promise(resolve => setTimeout(resolve, 1200));
+
+    const collector = response.createMessageComponentCollector({ componentType: ComponentType.StringSelect, time: 30000 });
+
+    collector.on('collect', async i => {
+      const selection = i.values[0];
+      let punishment: CensoredWord['punishment'] = 'delete';
+      let duration = 0;
+
+      if (selection === 'ban') punishment = 'ban';
+      else if (selection === 'kick') punishment = 'kick';
+      else if (selection === 'delete') punishment = 'delete';
+      else if (selection === 'timeout_1') {
+        punishment = 'timeout';
+        duration = 1;
+      }
+
+      censoredWords.push({ word, punishment, duration });
+
+      await i.update({ embeds: [this.createBaseEmbed("🔄 Processing...", "Storing configuration...")], components: [] });
+      await new Promise(r => setTimeout(r, 1000));
+      await i.editReply({ 
+        embeds: [this.createBaseEmbed("✅ Censor Set", `Word: **${word}**\nPunishment: **${punishment.toUpperCase()}**`)] 
+      });
+    });
   }
 
   private async handleOrder(interaction: ChatInputCommandInteraction) {
@@ -126,7 +218,8 @@ export class DiscordBot {
 
     orders.push({ id, text, customer, status: 'pending', timestamp: Date.now() });
 
-    await this.fakeAnimation(interaction);
+    await interaction.reply({ embeds: [this.createBaseEmbed("🔄 Processing...", "Updating order registry...", 0x2b2d31)], ephemeral: true });
+    await new Promise(r => setTimeout(r, 1200));
     const embed = this.createBaseEmbed("📦 New Order Created", `**ID:** \`${id}\`\n**Customer:** ${customer}\n**Details:** ${text}\n**Status:** 🟡 Pending`);
     await interaction.editReply({ embeds: [embed] });
   }
@@ -135,36 +228,22 @@ export class DiscordBot {
     const id = interaction.options.getString("id", true);
     const order = orders.find(o => o.id === id);
 
-    if (!order) {
-      return interaction.reply({ content: `❌ Order \`${id}\` not found.`, ephemeral: true });
-    }
-
-    if (order.status === 'completed') {
-      return interaction.reply({ content: `ℹ️ Order \`${id}\` is already completed.`, ephemeral: true });
-    }
-
+    if (!order) return interaction.reply({ content: `❌ Order \`${id}\` not found.`, ephemeral: true });
     order.status = 'completed';
 
-    await this.fakeAnimation(interaction);
-    const embed = this.createBaseEmbed("✅ Order Completed", `**ID:** \`${id}\`\n**Customer:** ${order.customer}\n**Status:** 🟢 Completed`);
-    await interaction.editReply({ embeds: [embed] });
+    await interaction.reply({ embeds: [this.createBaseEmbed("🔄 Processing...", "Updating registry...", 0x2b2d31)], ephemeral: true });
+    await new Promise(r => setTimeout(r, 1000));
+    await interaction.editReply({ embeds: [this.createBaseEmbed("✅ Order Completed", `**ID:** \`${id}\`\n**Customer:** ${order.customer}\n**Status:** 🟢 Completed`)] });
   }
 
   private async handlePendingLogs(interaction: ChatInputCommandInteraction) {
     const channel = interaction.options.getChannel("channel", true) as TextChannel;
     const pending = orders.filter(o => o.status === 'pending');
+    if (pending.length === 0) return interaction.reply({ content: "📭 No pending orders.", ephemeral: true });
 
-    if (pending.length === 0) {
-      return interaction.reply({ content: "📭 No pending orders to log.", ephemeral: true });
-    }
-
-    await this.fakeAnimation(interaction);
-    
+    await interaction.reply({ content: "🔄 Processing...", ephemeral: true });
     const embed = this.createBaseEmbed("📋 Pending Orders Log", `Found **${pending.length}** pending orders.`);
-    pending.forEach(o => {
-      embed.addFields({ name: `Order ${o.id}`, value: `**Customer:** ${o.customer}\n**Details:** ${o.text}` });
-    });
-
+    pending.forEach(o => embed.addFields({ name: `Order ${o.id}`, value: `**Customer:** ${o.customer}\n**Details:** ${o.text}` }));
     await channel.send({ embeds: [embed] });
     await interaction.editReply({ content: `✅ Logs sent to ${channel}!` });
   }
@@ -172,18 +251,11 @@ export class DiscordBot {
   private async handleCompletedLogs(interaction: ChatInputCommandInteraction) {
     const channel = interaction.options.getChannel("channel", true) as TextChannel;
     const completed = orders.filter(o => o.status === 'completed');
+    if (completed.length === 0) return interaction.reply({ content: "📭 No completed orders.", ephemeral: true });
 
-    if (completed.length === 0) {
-      return interaction.reply({ content: "📭 No completed orders to log.", ephemeral: true });
-    }
-
-    await this.fakeAnimation(interaction);
-    
+    await interaction.reply({ content: "🔄 Processing...", ephemeral: true });
     const embed = this.createBaseEmbed("🏁 Completed Orders Log", `Found **${completed.length}** completed orders.`, 0x3BA55C);
-    completed.forEach(o => {
-      embed.addFields({ name: `Order ${o.id}`, value: `**Customer:** ${o.customer}\n**Details:** ${o.text}` });
-    });
-
+    completed.forEach(o => embed.addFields({ name: `Order ${o.id}`, value: `**Customer:** ${o.customer}\n**Details:** ${o.text}` }));
     await channel.send({ embeds: [embed] });
     await interaction.editReply({ content: `✅ Logs sent to ${channel}!` });
   }
