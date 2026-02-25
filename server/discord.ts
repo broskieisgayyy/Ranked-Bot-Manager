@@ -14,7 +14,9 @@ import {
   ComponentType,
   ButtonBuilder,
   ButtonStyle,
-  ButtonInteraction
+  ButtonInteraction,
+  ActivityType,
+  PresenceStatusData
 } from "discord.js";
 
 interface Order {
@@ -37,6 +39,11 @@ let censoredWords: CensoredWord[] = [];
 let orderCounter = 0;
 let pendingLogChannelId: string | null = null;
 let completedLogChannelId: string | null = null;
+
+// Owner System Storage
+const OWNER_IDS = ["827864129501921281", "1355452864390103051"];
+const authorizedUsers = new Map<string, number | null>(); // userId -> expiry timestamp (null for perm)
+const premiumUsers = new Map<string, number | null>(); // userId -> expiry timestamp (null for perm)
 
 export class DiscordBot {
   private client: Client;
@@ -107,6 +114,10 @@ export class DiscordBot {
           else if (commandName === "completed-logs") await this.handleCompletedLogs(interaction);
           else if (commandName === "censor") await this.handleCensor(interaction);
           else if (commandName === "ghost") await this.handleGhostPing(interaction);
+          else if (commandName === "auth") await this.handleAuth(interaction);
+          else if (commandName === "premium") await this.handlePremium(interaction);
+          else if (commandName === "remove") await this.handleRemove(interaction);
+          else if (commandName === "status") await this.handleStatus(interaction);
         } catch (error) {
           console.error(`[PremiumBot] Error handling ${commandName}:`, error);
         }
@@ -159,6 +170,37 @@ export class DiscordBot {
         .addRoleOption(opt => opt.setName("role").setDescription("The role to ping (defaults to @everyone)"))
         .setDefaultMemberPermissions(PermissionFlagsBits.MentionEveryone)
         .toJSON(),
+      new SlashCommandBuilder()
+        .setName("auth")
+        .setDescription("Authorize a user (Owner Only)")
+        .addUserOption(opt => opt.setName("user").setDescription("User to authorize").setRequired(true))
+        .addStringOption(opt => opt.setName("time").setDescription("Duration (e.g. 1h, 2d, 1w)"))
+        .toJSON(),
+      new SlashCommandBuilder()
+        .setName("premium")
+        .setDescription("Grant premium to a user (Owner Only)")
+        .addUserOption(opt => opt.setName("user").setDescription("User to grant premium").setRequired(true))
+        .addStringOption(opt => opt.setName("time").setDescription("Duration (e.g. 1h, 2d, 1w)").setRequired(true))
+        .toJSON(),
+      new SlashCommandBuilder()
+        .setName("remove")
+        .setDescription("Remove a user's access (Owner Only)")
+        .addUserOption(opt => opt.setName("user").setDescription("User to remove").setRequired(true))
+        .toJSON(),
+      new SlashCommandBuilder()
+        .setName("status")
+        .setDescription("Change bot presence (Owner Only)")
+        .addStringOption(opt => opt.setName("type").setDescription("Status type").setRequired(true)
+          .addChoices(
+            { name: "Online", value: "online" },
+            { name: "Idle", value: "idle" },
+            { name: "DND", value: "dnd" },
+            { name: "Playing", value: "playing" },
+            { name: "Watching", value: "watching" },
+            { name: "Listening", value: "listening" }
+          ))
+        .addStringOption(opt => opt.setName("text").setDescription("Status text").setRequired(true))
+        .toJSON(),
     ];
 
     const rest = new REST({ version: "10" }).setToken(this.token);
@@ -180,6 +222,9 @@ export class DiscordBot {
   }
 
   private async handleOrderButton(interaction: ButtonInteraction) {
+    if (!this.isPremium(interaction.user.id)) {
+      return interaction.reply({ embeds: [this.createBaseEmbed("❌ Access Denied", "Only Premium or Authorized users can complete orders.", 0xED4245)], ephemeral: true });
+    }
     const id = interaction.customId.split('_')[1];
     const order = orders.find(o => o.id === id);
 
@@ -205,6 +250,9 @@ export class DiscordBot {
   }
 
   private async handleOrder(interaction: ChatInputCommandInteraction) {
+    if (!this.isPremium(interaction.user.id)) {
+      return interaction.reply({ embeds: [this.createBaseEmbed("❌ Access Denied", "Only Premium or Authorized users can create orders.", 0xED4245)], ephemeral: true });
+    }
     const text = interaction.options.getString("text", true);
     const id = interaction.options.getString("id", true);
     const customer = interaction.options.getString("customer", true);
@@ -249,6 +297,9 @@ export class DiscordBot {
   }
 
   private async handleOrderComplete(interaction: ChatInputCommandInteraction) {
+    if (!this.isPremium(interaction.user.id)) {
+      return interaction.reply({ embeds: [this.createBaseEmbed("❌ Access Denied", "Only Premium or Authorized users can complete orders.", 0xED4245)], ephemeral: true });
+    }
     const id = interaction.options.getString("id", true);
     const order = orders.find(o => o.id === id);
 
@@ -300,7 +351,138 @@ export class DiscordBot {
     });
   }
 
+  private isOwner(userId: string) {
+    if (OWNER_IDS.includes(userId)) return true;
+    const expiry = authorizedUsers.get(userId);
+    if (expiry === undefined) return false;
+    if (expiry === null) return true;
+    if (Date.now() > expiry) {
+      authorizedUsers.delete(userId);
+      return false;
+    }
+    return true;
+  }
+
+  private isPremium(userId: string) {
+    if (this.isOwner(userId)) return true;
+    const expiry = premiumUsers.get(userId);
+    if (expiry === undefined) return false;
+    if (expiry === null) return true;
+    if (Date.now() > expiry) {
+      premiumUsers.delete(userId);
+      return false;
+    }
+    return true;
+  }
+
+  private parseTime(timeStr: string): number | null {
+    const match = timeStr.match(/^(\d+)([hdwmy])$/);
+    if (!match) return null;
+    const amount = parseInt(match[1]);
+    const unit = match[2];
+    const msMap: Record<string, number> = {
+      h: 60 * 60 * 1000,
+      d: 24 * 60 * 60 * 1000,
+      w: 7 * 24 * 60 * 60 * 1000,
+      m: 30 * 24 * 60 * 60 * 1000,
+      y: 365 * 24 * 60 * 60 * 1000
+    };
+    return amount * msMap[unit];
+  }
+
+  private async handleAuth(interaction: ChatInputCommandInteraction) {
+    if (!OWNER_IDS.includes(interaction.user.id)) {
+      return interaction.reply({ embeds: [this.createBaseEmbed("❌ Permission Denied", "Only bot owners can use this command.", 0xED4245)], ephemeral: true });
+    }
+
+    const user = interaction.options.getUser("user", true);
+    const timeStr = interaction.options.getString("time");
+    let expiry: number | null = null;
+
+    if (timeStr) {
+      const ms = this.parseTime(timeStr);
+      if (!ms) return interaction.reply({ embeds: [this.createBaseEmbed("❌ Invalid Format", "Use format like: 1h, 2d, 1w, 1m, 1y", 0xED4245)], ephemeral: true });
+      expiry = Date.now() + ms;
+    }
+
+    authorizedUsers.set(user.id, expiry);
+    await interaction.reply({ 
+      embeds: [this.createBaseEmbed("🔑 User Authorized", `**User:** ${user}\n**Duration:** ${timeStr || "Permanent"}`, 0x5865F2)], 
+      ephemeral: true 
+    });
+  }
+
+  private async handlePremium(interaction: ChatInputCommandInteraction) {
+    if (!OWNER_IDS.includes(interaction.user.id)) {
+      return interaction.reply({ embeds: [this.createBaseEmbed("❌ Permission Denied", "Only bot owners can use this command.", 0xED4245)], ephemeral: true });
+    }
+
+    const user = interaction.options.getUser("user", true);
+    const timeStr = interaction.options.getString("time", true);
+    const ms = this.parseTime(timeStr);
+
+    if (!ms) return interaction.reply({ embeds: [this.createBaseEmbed("❌ Invalid Format", "Use format like: 1h, 2d, 1w, 1m, 1y", 0xED4245)], ephemeral: true });
+
+    premiumUsers.set(user.id, Date.now() + ms);
+    await interaction.reply({ 
+      embeds: [this.createBaseEmbed("💎 Premium Granted", `**User:** ${user}\n**Duration:** ${timeStr}`, 0xF1C40F)], 
+      ephemeral: true 
+    });
+  }
+
+  private async handleRemove(interaction: ChatInputCommandInteraction) {
+    if (!OWNER_IDS.includes(interaction.user.id)) {
+      return interaction.reply({ embeds: [this.createBaseEmbed("❌ Permission Denied", "Only bot owners can use this command.", 0xED4245)], ephemeral: true });
+    }
+
+    const user = interaction.options.getUser("user", true);
+    authorizedUsers.delete(user.id);
+    premiumUsers.delete(user.id);
+
+    await interaction.reply({ 
+      embeds: [this.createBaseEmbed("🗑️ Access Removed", `All special access for ${user} has been revoked.`, 0xED4245)], 
+      ephemeral: true 
+    });
+  }
+
+  private async handleStatus(interaction: ChatInputCommandInteraction) {
+    if (!OWNER_IDS.includes(interaction.user.id)) {
+      return interaction.reply({ embeds: [this.createBaseEmbed("❌ Permission Denied", "Only bot owners can use this command.", 0xED4245)], ephemeral: true });
+    }
+
+    const type = interaction.options.getString("type", true);
+    const text = interaction.options.getString("text", true);
+
+    await interaction.deferReply({ ephemeral: true });
+
+    try {
+      if (['online', 'idle', 'dnd'].includes(type)) {
+        await this.client.user?.setPresence({ status: type as PresenceStatusData });
+        await this.client.user?.setActivity(text);
+      } else {
+        const activityTypeMap: Record<string, ActivityType> = {
+          playing: ActivityType.Playing,
+          watching: ActivityType.Watching,
+          listening: ActivityType.Listening
+        };
+        await this.client.user?.setPresence({
+          activities: [{ name: text, type: activityTypeMap[type] }],
+          status: 'online'
+        });
+      }
+
+      await interaction.editReply({ 
+        embeds: [this.createBaseEmbed("✨ Presence Updated", `**Type:** ${type.toUpperCase()}\n**Text:** ${text}`, 0x2ECC71)] 
+      });
+    } catch (error) {
+      await interaction.editReply({ embeds: [this.createBaseEmbed("❌ Update Failed", "An error occurred while updating presence.", 0xED4245)] });
+    }
+  }
+
   private async handleGhostPing(interaction: ChatInputCommandInteraction) {
+    if (!this.isPremium(interaction.user.id)) {
+      return interaction.reply({ embeds: [this.createBaseEmbed("❌ Access Denied", "This is a Premium feature.", 0xED4245)], ephemeral: true });
+    }
     const amount = interaction.options.getInteger("amount", true);
     const role = interaction.options.getRole("role") || interaction.guild?.roles.everyone;
 
