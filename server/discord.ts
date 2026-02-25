@@ -11,7 +11,10 @@ import {
   ActionRowBuilder,
   StringSelectMenuBuilder,
   StringSelectMenuOptionBuilder,
-  ComponentType
+  ComponentType,
+  ButtonBuilder,
+  ButtonStyle,
+  ButtonInteraction
 } from "discord.js";
 
 interface Order {
@@ -31,6 +34,9 @@ interface CensoredWord {
 // In-memory storage
 let orders: Order[] = [];
 let censoredWords: CensoredWord[] = [];
+let orderCounter = 0;
+let pendingLogChannelId: string | null = null;
+let completedLogChannelId: string | null = null;
 
 export class DiscordBot {
   private client: Client;
@@ -104,6 +110,10 @@ export class DiscordBot {
         } catch (error) {
           console.error(`[PremiumBot] Error handling ${commandName}:`, error);
         }
+      } else if (interaction.isButton()) {
+        if (interaction.customId.startsWith('complete_')) {
+          await this.handleOrderButton(interaction);
+        }
       }
     });
   }
@@ -165,54 +175,33 @@ export class DiscordBot {
       .setTitle(title)
       .setDescription(description)
       .setColor(color)
-      .setFooter({ text: "─── PRO CORE ───" })
+      .setFooter({ text: "─── PRO CORE 🌈🌈🌈 ───" })
       .setTimestamp();
   }
 
-  private async handleCensor(interaction: ChatInputCommandInteraction) {
-    const word = interaction.options.getString("word", true);
+  private async handleOrderButton(interaction: ButtonInteraction) {
+    const id = interaction.customId.split('_')[1];
+    const order = orders.find(o => o.id === id);
 
-    const select = new StringSelectMenuBuilder()
-      .setCustomId('censor_punishment')
-      .setPlaceholder('Select a punishment')
-      .addOptions(
-        new StringSelectMenuOptionBuilder().setLabel('Ban').setValue('ban').setEmoji('🔨'),
-        new StringSelectMenuOptionBuilder().setLabel('Kick').setValue('kick').setEmoji('👢'),
-        new StringSelectMenuOptionBuilder().setLabel('Timeout (1h)').setValue('timeout_1').setEmoji('⏲️'),
-        new StringSelectMenuOptionBuilder().setLabel('Delete Message').setValue('delete').setEmoji('🗑️'),
-      );
+    if (!order) return interaction.reply({ content: `❌ Order \`${id}\` not found.`, ephemeral: true });
+    if (order.status === 'completed') return interaction.reply({ content: `✅ Order \`${id}\` is already completed.`, ephemeral: true });
 
-    const row = new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(select);
+    order.status = 'completed';
 
-    const response = await interaction.reply({
-      embeds: [this.createBaseEmbed("🛡️ Censor Setup", `Select the punishment for the word: **${word}**`)],
-      components: [row],
-      ephemeral: true
-    });
+    const embed = this.createBaseEmbed("✅ Order Completed", `**Order ID:** \`${id}\`\n**Customer:** ${order.customer}\n**Details:** ${order.text}\n**Status:** 🟢 Completed\n**Completed By:** ${interaction.user}`, 0x3BA55C);
+    
+    await interaction.update({ embeds: [embed], components: [] });
 
-    const collector = response.createMessageComponentCollector({ componentType: ComponentType.StringSelect, time: 30000 });
-
-    collector.on('collect', async i => {
-      const selection = i.values[0];
-      let punishment: CensoredWord['punishment'] = 'delete';
-      let duration = 0;
-
-      if (selection === 'ban') punishment = 'ban';
-      else if (selection === 'kick') punishment = 'kick';
-      else if (selection === 'delete') punishment = 'delete';
-      else if (selection === 'timeout_1') {
-        punishment = 'timeout';
-        duration = 1;
+    if (completedLogChannelId) {
+      const channel = this.client.channels.cache.get(completedLogChannelId) as TextChannel;
+      if (channel) {
+        try {
+          await channel.send({ embeds: [embed] });
+        } catch (e) {
+          console.error("[Order] Failed to send completed log:", e);
+        }
       }
-
-      censoredWords.push({ word, punishment, duration });
-
-      await i.update({ embeds: [this.createBaseEmbed("🔄 Processing...", "Storing configuration...")], components: [] });
-      await new Promise(r => setTimeout(r, 1000));
-      await i.editReply({ 
-        embeds: [this.createBaseEmbed("✅ Censor Set", `Word: **${word}**\nPunishment: **${punishment.toUpperCase()}**`)] 
-      });
-    });
+    }
   }
 
   private async handleOrder(interaction: ChatInputCommandInteraction) {
@@ -221,51 +210,94 @@ export class DiscordBot {
     const customer = interaction.options.getString("customer", true);
 
     if (orders.find(o => o.id === id)) {
-      return interaction.reply({ content: `❌ Order ID **${id}** already exists!`, ephemeral: true });
+      return interaction.reply({ 
+        embeds: [this.createBaseEmbed("❌ Duplicate ID", `Order ID **${id}** already exists!`, 0xED4245)], 
+        ephemeral: true 
+      });
     }
 
     orders.push({ id, text, customer, status: 'pending', timestamp: Date.now() });
+    orderCounter++;
 
-    await interaction.reply({ embeds: [this.createBaseEmbed("🔄 Processing...", "Updating order registry...", 0x2b2d31)], ephemeral: true });
-    await new Promise(r => setTimeout(r, 1200));
-    const embed = this.createBaseEmbed("📦 New Order Created", `**ID:** \`${id}\`\n**Customer:** ${customer}\n**Details:** ${text}\n**Status:** 🟡 Pending`);
+    await interaction.reply({ embeds: [this.createBaseEmbed("🔄 Processing...", "Creating order...", 0x2b2d31)], ephemeral: true });
+    
+    const embed = this.createBaseEmbed("📦 New Order Created", `**ID:** \`${id}\`\n**Customer:** ${customer}\n**Details:** ${text}\n**Status:** 🟡 Pending\n**Total Orders:** ${orderCounter}`);
+    
+    const button = new ButtonBuilder()
+      .setCustomId(`complete_${id}`)
+      .setLabel("✅ Complete Order")
+      .setStyle(ButtonStyle.Success);
+    const row = new ActionRowBuilder<ButtonBuilder>().addComponents(button);
+
     await interaction.editReply({ embeds: [embed] });
+
+    if (pendingLogChannelId) {
+      const channel = this.client.channels.cache.get(pendingLogChannelId) as TextChannel;
+      if (channel) {
+        try {
+          await channel.send({ embeds: [embed], components: [row] });
+        } catch (e) {
+          console.error("[Order] Failed to send pending log:", e);
+        }
+      }
+    } else {
+      await interaction.followUp({ 
+        embeds: [this.createBaseEmbed("⚠️ Warning", "Pending log channel is not set! Use `/pending-logs` to set it.", 0xFAA61A)], 
+        ephemeral: true 
+      });
+    }
   }
 
   private async handleOrderComplete(interaction: ChatInputCommandInteraction) {
     const id = interaction.options.getString("id", true);
     const order = orders.find(o => o.id === id);
 
-    if (!order) return interaction.reply({ content: `❌ Order \`${id}\` not found.`, ephemeral: true });
+    if (!order) {
+      return interaction.reply({ 
+        embeds: [this.createBaseEmbed("❌ Not Found", `Order \`${id}\` not found.`, 0xED4245)], 
+        ephemeral: true 
+      });
+    }
+    
+    if (order.status === 'completed') {
+      return interaction.reply({ content: "Order is already completed.", ephemeral: true });
+    }
+
     order.status = 'completed';
 
+    const embed = this.createBaseEmbed("✅ Order Completed", `**ID:** \`${id}\`\n**Customer:** ${order.customer}\n**Status:** 🟢 Completed\n**Action By:** ${interaction.user}`, 0x3BA55C);
+    
     await interaction.reply({ embeds: [this.createBaseEmbed("🔄 Processing...", "Updating registry...", 0x2b2d31)], ephemeral: true });
-    await new Promise(r => setTimeout(r, 1000));
-    await interaction.editReply({ embeds: [this.createBaseEmbed("✅ Order Completed", `**ID:** \`${id}\`\n**Customer:** ${order.customer}\n**Status:** 🟢 Completed`)] });
+    await interaction.editReply({ embeds: [embed] });
+
+    if (completedLogChannelId) {
+      const channel = this.client.channels.cache.get(completedLogChannelId) as TextChannel;
+      if (channel) {
+        try {
+          await channel.send({ embeds: [embed] });
+        } catch (e) {
+          console.error("[Order] Failed to send completed log:", e);
+        }
+      }
+    }
   }
 
   private async handlePendingLogs(interaction: ChatInputCommandInteraction) {
     const channel = interaction.options.getChannel("channel", true) as TextChannel;
-    const pending = orders.filter(o => o.status === 'pending');
-    if (pending.length === 0) return interaction.reply({ content: "📭 No pending orders.", ephemeral: true });
-
-    await interaction.reply({ content: "🔄 Processing...", ephemeral: true });
-    const embed = this.createBaseEmbed("📋 Pending Orders Log", `Found **${pending.length}** pending orders.`);
-    pending.forEach(o => embed.addFields({ name: `Order ${o.id}`, value: `**Customer:** ${o.customer}\n**Details:** ${o.text}` }));
-    await channel.send({ embeds: [embed] });
-    await interaction.editReply({ content: `✅ Logs sent to ${channel}!` });
+    pendingLogChannelId = channel.id;
+    await interaction.reply({ 
+      embeds: [this.createBaseEmbed("📋 Log Channel Set", `Pending orders will now be logged to ${channel}.`, 0x5865F2)], 
+      ephemeral: true 
+    });
   }
 
   private async handleCompletedLogs(interaction: ChatInputCommandInteraction) {
     const channel = interaction.options.getChannel("channel", true) as TextChannel;
-    const completed = orders.filter(o => o.status === 'completed');
-    if (completed.length === 0) return interaction.reply({ content: "📭 No completed orders.", ephemeral: true });
-
-    await interaction.reply({ content: "🔄 Processing...", ephemeral: true });
-    const embed = this.createBaseEmbed("🏁 Completed Orders Log", `Found **${completed.length}** completed orders.`, 0x3BA55C);
-    completed.forEach(o => embed.addFields({ name: `Order ${o.id}`, value: `**Customer:** ${o.customer}\n**Details:** ${o.text}` }));
-    await channel.send({ embeds: [embed] });
-    await interaction.editReply({ content: `✅ Logs sent to ${channel}!` });
+    completedLogChannelId = channel.id;
+    await interaction.reply({ 
+      embeds: [this.createBaseEmbed("🏁 Log Channel Set", `Completed orders will now be logged to ${channel}.`, 0x3BA55C)], 
+      ephemeral: true 
+    });
   }
 
   private async handleGhostPing(interaction: ChatInputCommandInteraction) {
@@ -292,9 +324,5 @@ export class DiscordBot {
 
   public async start() {
     await this.client.login(this.token);
-  }
-
-  public async notifyOrderStatusUpdate(orderId: string, status: string, customer: string) {
-    console.log(`[PremiumBot] Status update: ${orderId} -> ${status}`);
   }
 }
