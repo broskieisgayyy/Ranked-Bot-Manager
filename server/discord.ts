@@ -73,6 +73,7 @@ let db = readDB();
 let censoredWords: CensoredWord[] = [];
 let pendingLogChannelId: string | null = null;
 let completedLogChannelId: string | null = null;
+const cooldowns = new Map<string, Map<string, number>>(); // userId -> (commandName -> timestamp)
 
 // Owner System Storage
 const OWNER_IDS = ["827864129501921281", "1355452864390103051"];
@@ -139,7 +140,27 @@ export class DiscordBot {
 
     this.client.on("interactionCreate", async (interaction) => {
       if (interaction.isChatInputCommand()) {
-        const { commandName } = interaction;
+        const { commandName, user } = interaction;
+
+        // Cooldown Logic
+        if (!this.isPremium(user.id)) {
+          const now = Date.now();
+          const userCooldowns = cooldowns.get(user.id) || new Map();
+          const cooldownAmount = 3000; // 3 seconds default
+          const expirationTime = (userCooldowns.get(commandName) || 0) + cooldownAmount;
+
+          if (now < expirationTime) {
+            const timeLeft = ((expirationTime - now) / 1000).toFixed(1);
+            return interaction.reply({ 
+              embeds: [this.createBaseEmbed("⏳ Cooldown", `Please wait **${timeLeft}s** before using \`/${commandName}\` again.\n\n💎 **Premium users bypass all cooldowns!**`, 0xF1C40F)], 
+              ephemeral: true 
+            });
+          }
+
+          userCooldowns.set(commandName, now);
+          cooldowns.set(user.id, userCooldowns);
+        }
+
         try {
           if (commandName === "help") await this.handleHelp(interaction);
           else if (commandName === "invite") await this.handleInvite(interaction);
