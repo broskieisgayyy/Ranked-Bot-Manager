@@ -18,6 +18,8 @@ import {
   ActivityType,
   PresenceStatusData
 } from "discord.js";
+import fs from "fs";
+import path from "path";
 
 interface Order {
   id: string;
@@ -33,17 +35,48 @@ interface CensoredWord {
   duration?: number; // hours for timeout, days for ban (0 for perm)
 }
 
-// In-memory storage
-let orders: Order[] = [];
+// Database JSON structure
+interface DB {
+  premiumUsers: Record<string, number | null>; // userId -> expiry
+  warnings: Record<string, number>; // userId -> count
+  orders: Order[];
+}
+
+const DB_PATH = path.join(process.cwd(), "database.json");
+
+// Helper to read DB
+function readDB(): DB {
+  try {
+    if (!fs.existsSync(DB_PATH)) {
+      const initial: DB = { premiumUsers: {}, warnings: {}, orders: [] };
+      fs.writeFileSync(DB_PATH, JSON.stringify(initial, null, 2));
+      return initial;
+    }
+    return JSON.parse(fs.readFileSync(DB_PATH, "utf-8"));
+  } catch (e) {
+    console.error("DB Read Error:", e);
+    return { premiumUsers: {}, warnings: {}, orders: [] };
+  }
+}
+
+// Helper to write DB
+function writeDB(data: DB) {
+  try {
+    fs.writeFileSync(DB_PATH, JSON.stringify(data, null, 2));
+  } catch (e) {
+    console.error("DB Write Error:", e);
+  }
+}
+
+// In-memory cache synced with DB
+let db = readDB();
 let censoredWords: CensoredWord[] = [];
-let orderCounter = 0;
 let pendingLogChannelId: string | null = null;
 let completedLogChannelId: string | null = null;
 
 // Owner System Storage
 const OWNER_IDS = ["827864129501921281", "1355452864390103051"];
 const authorizedUsers = new Map<string, number | null>(); // userId -> expiry timestamp (null for perm)
-const premiumUsers = new Map<string, number | null>(); // userId -> expiry timestamp (null for perm)
 
 export class DiscordBot {
   private client: Client;
@@ -197,7 +230,7 @@ export class DiscordBot {
       .setTitle(title)
       .setDescription(description)
       .setColor(color)
-      .setFooter({ text: "─── PRO CORE 🌈🌈🌈 ───" })
+      .setFooter({ text: "─── PRO CORE <a:8527_ColorfulLine:1475108603701760122> ───" })
       .setTimestamp();
   }
 
@@ -206,12 +239,13 @@ export class DiscordBot {
       return interaction.reply({ embeds: [this.createBaseEmbed("❌ Access Denied", "Only Premium or Authorized users can complete orders.", 0xED4245)], ephemeral: true });
     }
     const id = interaction.customId.split('_')[1];
-    const order = orders.find(o => o.id === id);
+    const order = db.orders.find(o => o.id === id);
 
     if (!order) return interaction.reply({ content: `❌ Order \`${id}\` not found.`, ephemeral: true });
     if (order.status === 'completed') return interaction.reply({ content: `✅ Order \`${id}\` is already completed.`, ephemeral: true });
 
     order.status = 'completed';
+    writeDB(db);
 
     const embed = this.createBaseEmbed("✅ Order Completed", `**Order ID:** \`${id}\`\n**Customer:** ${order.customer}\n**Details:** ${order.text}\n**Status:** 🟢 Completed\n**Completed By:** ${interaction.user}`, 0x3BA55C);
     
@@ -237,19 +271,20 @@ export class DiscordBot {
     const id = interaction.options.getString("id", true);
     const customer = interaction.options.getString("customer", true);
 
-    if (orders.find(o => o.id === id)) {
+    if (db.orders.find(o => o.id === id)) {
       return interaction.reply({ 
         embeds: [this.createBaseEmbed("❌ Duplicate ID", `Order ID **${id}** already exists!`, 0xED4245)], 
         ephemeral: true 
       });
     }
 
-    orders.push({ id, text, customer, status: 'pending', timestamp: Date.now() });
-    orderCounter++;
+    const newOrder: Order = { id, text, customer, status: 'pending', timestamp: Date.now() };
+    db.orders.push(newOrder);
+    writeDB(db);
 
     await interaction.reply({ embeds: [this.createBaseEmbed("🔄 Processing...", "Creating order...", 0x2b2d31)], ephemeral: true });
     
-    const embed = this.createBaseEmbed("📦 New Order Created", `**ID:** \`${id}\`\n**Customer:** ${customer}\n**Details:** ${text}\n**Status:** 🟡 Pending\n**Total Orders:** ${orderCounter}`);
+    const embed = this.createBaseEmbed("📦 New Order Created", `**ID:** \`${id}\`\n**Customer:** ${customer}\n**Details:** ${text}\n**Status:** 🟡 Pending\n**Total Orders:** ${db.orders.length}`);
     
     const button = new ButtonBuilder()
       .setCustomId(`complete_${id}`)
@@ -281,7 +316,7 @@ export class DiscordBot {
       return interaction.reply({ embeds: [this.createBaseEmbed("❌ Access Denied", "Only Premium or Authorized users can complete orders.", 0xED4245)], ephemeral: true });
     }
     const id = interaction.options.getString("id", true);
-    const order = orders.find(o => o.id === id);
+    const order = db.orders.find(o => o.id === id);
 
     if (!order) {
       return interaction.reply({ 
@@ -295,6 +330,7 @@ export class DiscordBot {
     }
 
     order.status = 'completed';
+    writeDB(db);
 
     const embed = this.createBaseEmbed("✅ Order Completed", `**ID:** \`${id}\`\n**Customer:** ${order.customer}\n**Status:** 🟢 Completed\n**Action By:** ${interaction.user}`, 0x3BA55C);
     
@@ -345,11 +381,12 @@ export class DiscordBot {
 
   private isPremium(userId: string) {
     if (this.isOwner(userId)) return true;
-    const expiry = premiumUsers.get(userId);
+    const expiry = db.premiumUsers[userId];
     if (expiry === undefined) return false;
     if (expiry === null) return true;
     if (Date.now() > expiry) {
-      premiumUsers.delete(userId);
+      delete db.premiumUsers[userId];
+      writeDB(db);
       return false;
     }
     return true;
@@ -403,7 +440,9 @@ export class DiscordBot {
 
     if (!ms) return interaction.reply({ embeds: [this.createBaseEmbed("❌ Invalid Format", "Use format like: 1h, 2d, 1w, 1m, 1y", 0xED4245)], ephemeral: true });
 
-    premiumUsers.set(user.id, Date.now() + ms);
+    db.premiumUsers[user.id] = Date.now() + ms;
+    writeDB(db);
+
     await interaction.reply({ 
       embeds: [this.createBaseEmbed("💎 Premium Granted", `**User:** ${user}\n**Duration:** ${timeStr}`, 0xF1C40F)], 
       ephemeral: true 
@@ -417,7 +456,8 @@ export class DiscordBot {
 
     const user = interaction.options.getUser("user", true);
     authorizedUsers.delete(user.id);
-    premiumUsers.delete(user.id);
+    delete db.premiumUsers[user.id];
+    writeDB(db);
 
     await interaction.reply({ 
       embeds: [this.createBaseEmbed("🗑️ Access Removed", `All special access for ${user} has been revoked.`, 0xED4245)], 
@@ -526,7 +566,15 @@ export class DiscordBot {
 
   private async handleWarn(interaction: ChatInputCommandInteraction) {
     const user = interaction.options.getUser("user", true);
-    await interaction.reply({ embeds: [this.createBaseEmbed("⚠️ Warning", `${user} has been warned.`, 0xFFA500)], ephemeral: true });
+    const reason = interaction.options.getString("reason") || "No reason provided";
+    
+    db.warnings[user.id] = (db.warnings[user.id] || 0) + 1;
+    writeDB(db);
+
+    await interaction.reply({ 
+      embeds: [this.createBaseEmbed("⚠️ User Warned", `**User:** ${user}\n**Reason:** ${reason}\n**Total Warnings:** ${db.warnings[user.id]}`, 0xFFA500)], 
+      ephemeral: true 
+    });
   }
 
   private async handleKick(interaction: ChatInputCommandInteraction) {
@@ -560,7 +608,9 @@ export class DiscordBot {
   private async handlePremiumList(interaction: ChatInputCommandInteraction) {
     if (!this.isOwner(interaction.user.id)) return interaction.reply({ content: "Owner only.", ephemeral: true });
     let list = "";
-    premiumUsers.forEach((exp, id) => list += `• <@${id}> (Exp: ${exp ? new Date(exp).toLocaleString() : 'Permanent'})\n`);
+    for (const [id, exp] of Object.entries(db.premiumUsers)) {
+      list += `• <@${id}> (Exp: ${exp ? new Date(exp).toLocaleString() : 'Permanent'})\n`;
+    }
     await interaction.reply({ embeds: [this.createBaseEmbed("💎 Premium Users", list || "No premium users.")], ephemeral: true });
   }
 
