@@ -1,7 +1,7 @@
 const { REST, Routes, SlashCommandBuilder } = require('discord.js');
 
 const CLIENT_ID = "1474359088443035724"; // Your Application ID
-const GUILD_ID = "1343354439121113110"; // Your Server ID
+const GUILD_ID = "1395640510147854459"; // Your Server ID
 const TOKEN = process.env.DISCORD_BOT_TOKEN;
 
 // =============================
