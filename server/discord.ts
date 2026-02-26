@@ -25,7 +25,7 @@ interface Order {
   id: string;
   text: string;
   customer: string;
-  status: 'pending' | 'completed';
+  status: 'pending' | 'completed' | 'cancelled';
   timestamp: number;
 }
 
@@ -171,6 +171,8 @@ export class DiscordBot {
           else if (commandName === "slowmode") await this.handleSlowmode(interaction);
           else if (commandName === "order") await this.handleOrder(interaction);
           else if (commandName === "order-complete") await this.handleOrderComplete(interaction);
+          else if (commandName === "order-cancel") await this.handleOrderCancel(interaction);
+          else if (commandName === "order-info") await this.handleOrderInfo(interaction);
           else if (commandName === "pending-logs") await this.handlePendingLogs(interaction);
           else if (commandName === "completed-logs") await this.handleCompletedLogs(interaction);
           else if (commandName === "censor") await this.handleCensor(interaction);
@@ -213,6 +215,8 @@ export class DiscordBot {
       // PREMIUM
       new SlashCommandBuilder().setName("order").setDescription("Create a premium order").addStringOption(o => o.setName("id").setDescription("Order ID").setRequired(true)).addStringOption(o => o.setName("customer").setDescription("Customer").setRequired(true)).addStringOption(o => o.setName("text").setDescription("Details").setRequired(true)).toJSON(),
       new SlashCommandBuilder().setName("order-complete").setDescription("Complete an order").addStringOption(o => o.setName("id").setDescription("Order ID").setRequired(true)).toJSON(),
+      new SlashCommandBuilder().setName("order-cancel").setDescription("Cancel an order").addStringOption(o => o.setName("id").setDescription("Order ID").setRequired(true)).toJSON(),
+      new SlashCommandBuilder().setName("order-info").setDescription("Get order details").addStringOption(o => o.setName("id").setDescription("Order ID").setRequired(true)).toJSON(),
       new SlashCommandBuilder().setName("pending-logs").setDescription("Set pending log channel").addChannelOption(o => o.setName("channel").setDescription("Channel").setRequired(true)).toJSON(),
       new SlashCommandBuilder().setName("completed-logs").setDescription("Set completed log channel").addChannelOption(o => o.setName("channel").setDescription("Channel").setRequired(true)).toJSON(),
       new SlashCommandBuilder().setName("censor").setDescription("Setup censored word").addStringOption(o => o.setName("word").setDescription("Word").setRequired(true)).toJSON(),
@@ -346,8 +350,8 @@ export class DiscordBot {
       });
     }
     
-    if (order.status === 'completed') {
-      return interaction.reply({ content: "Order is already completed.", ephemeral: true });
+    if (order.status !== 'pending') {
+      return interaction.reply({ content: `Order is already ${order.status}.`, ephemeral: true });
     }
 
     order.status = 'completed';
@@ -368,6 +372,50 @@ export class DiscordBot {
         }
       }
     }
+  }
+
+  private async handleOrderCancel(interaction: ChatInputCommandInteraction) {
+    if (!this.isPremium(interaction.user.id)) {
+      return interaction.reply({ embeds: [this.createBaseEmbed("❌ Access Denied", "Only Premium or Authorized users can cancel orders.", 0xED4245)], ephemeral: true });
+    }
+    const id = interaction.options.getString("id", true);
+    const order = db.orders.find(o => o.id === id);
+
+    if (!order) {
+      return interaction.reply({ 
+        embeds: [this.createBaseEmbed("❌ Not Found", `Order \`${id}\` not found.`, 0xED4245)], 
+        ephemeral: true 
+      });
+    }
+
+    if (order.status !== 'pending') {
+      return interaction.reply({ content: `Order is already ${order.status}.`, ephemeral: true });
+    }
+
+    order.status = 'cancelled';
+    writeDB(db);
+
+    const embed = this.createBaseEmbed("🚫 Order Cancelled", `**ID:** \`${id}\`\n**Customer:** ${order.customer}\n**Status:** 🔴 Cancelled\n**Action By:** ${interaction.user}`, 0xED4245);
+    
+    await interaction.reply({ embeds: [this.createBaseEmbed("🔄 Processing...", "Updating registry...", 0x2b2d31)], ephemeral: true });
+    await interaction.editReply({ embeds: [embed] });
+  }
+
+  private async handleOrderInfo(interaction: ChatInputCommandInteraction) {
+    const id = interaction.options.getString("id", true);
+    const order = db.orders.find(o => o.id === id);
+
+    if (!order) {
+      return interaction.reply({ 
+        embeds: [this.createBaseEmbed("❌ Not Found", `Order \`${id}\` not found.`, 0xED4245)], 
+        ephemeral: true 
+      });
+    }
+
+    const statusEmoji = order.status === 'completed' ? '🟢' : order.status === 'cancelled' ? '🔴' : '🟡';
+    const embed = this.createBaseEmbed("📦 Order Information", `**ID:** \`${order.id}\`\n**Customer:** ${order.customer}\n**Details:** ${order.text}\n**Status:** ${statusEmoji} ${order.status.toUpperCase()}\n**Created:** <t:${Math.floor(order.timestamp / 1000)}:R>`);
+    
+    await interaction.reply({ embeds: [embed], ephemeral: true });
   }
 
   private async handlePendingLogs(interaction: ChatInputCommandInteraction) {
